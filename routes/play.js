@@ -91,6 +91,12 @@ router.get('/start', async (req, res) => {
     scene.choices = await getSceneChoices(scene.id, {}, lang, req.user.id);
     scene.dialogues = await getSceneDialogues(scene.id, lang);
 
+    // 鼠标互动事件列表（一场景可多条, 按触发秒排序）
+    const [mEvents] = await pool.query(
+      'SELECT id, event_type, trigger_second, click_count, hold_seconds, timer, fail_scene_id FROM scene_mouse_events WHERE scene_id = ? ORDER BY trigger_second, sort_order, id',
+      [scene.id]);
+    scene.mouse_events = mEvents;
+
     // 翻译场景标题
     const sceneTitleI18n = t(scene.title_i18n, lang);
     if (sceneTitleI18n) scene.title = sceneTitleI18n;
@@ -181,6 +187,12 @@ async function loadSceneData(sceneId, userId, lang = '', affections = {}) {
   const scene = rows[0];
   scene.choices = await getSceneChoices(sceneId, currentAffections, lang, userId);
   scene.dialogues = await getSceneDialogues(sceneId, lang);
+
+  // 鼠标互动事件列表（一场景可多条, 按触发秒排序）
+  const [mEvents] = await pool.query(
+    'SELECT id, event_type, trigger_second, click_count, hold_seconds, timer, fail_scene_id FROM scene_mouse_events WHERE scene_id = ? ORDER BY trigger_second, sort_order, id',
+    [sceneId]);
+  scene.mouse_events = mEvents;
 
   // 翻译场景标题
   const sceneTitleI18n = t(scene.title_i18n, lang);

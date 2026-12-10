@@ -154,11 +154,35 @@ async function initDatabase() {
         ending_id INT DEFAULT NULL COMMENT '若为结局,关联结局ID',
         choice_timer INT DEFAULT 10 COMMENT '选择倒计时(秒),0=不限时',
         choice_delay INT DEFAULT 0 COMMENT '选项弹出延迟(秒),0=视频结束时',
+        mouse_event_type VARCHAR(10) DEFAULT NULL COMMENT '鼠标互动: click=点击N次 hold=按住N秒 NULL=无',
+        mouse_trigger_second INT DEFAULT 0 COMMENT '视频第几秒触发鼠标互动',
+        mouse_click_count INT DEFAULT 3 COMMENT '点击模式:需要点击次数',
+        mouse_hold_seconds DECIMAL(5,2) DEFAULT 2 COMMENT '按住模式:需连续按住秒数',
+        mouse_timer INT DEFAULT 0 COMMENT '鼠标互动判定限时(秒),0=不限时',
+        mouse_fail_scene_id INT DEFAULT NULL COMMENT '未完成鼠标互动时跳转的失败场景',
         sort_order INT DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         FOREIGN KEY (video_id) REFERENCES videos(id) ON DELETE CASCADE,
         FOREIGN KEY (ending_id) REFERENCES endings(id) ON DELETE SET NULL
+      ) ENGINE=InnoDB
+    `);
+
+    // ============ 6.1 场景鼠标互动事件表（一场景可配多个, 按触发秒依次执行） ============
+    await conn.query(`
+      CREATE TABLE IF NOT EXISTS scene_mouse_events (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        scene_id INT NOT NULL,
+        event_type ENUM('click','hold') NOT NULL DEFAULT 'click' COMMENT 'click=点击N次 hold=按住N秒',
+        trigger_second DECIMAL(6,2) DEFAULT 0 COMMENT '视频第几秒触发(支持0.5步进)',
+        click_count INT DEFAULT 3 COMMENT '点击模式:需要点击次数',
+        hold_seconds DECIMAL(5,2) DEFAULT 2 COMMENT '按住模式:需连续按住秒数',
+        timer INT DEFAULT 0 COMMENT '判定限时(秒),0=不限时',
+        fail_scene_id INT DEFAULT NULL COMMENT '超时未完成跳转的失败场景',
+        sort_order INT DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (scene_id) REFERENCES scenes(id) ON DELETE CASCADE,
+        FOREIGN KEY (fail_scene_id) REFERENCES scenes(id) ON DELETE SET NULL
       ) ENGINE=InnoDB
     `);
 
@@ -695,6 +719,52 @@ async function initDatabase() {
         await conn.query("ALTER TABLE points_log ADD COLUMN operator_id INT DEFAULT NULL COMMENT '操作管理员' AFTER user_id");
         await conn.query("ALTER TABLE points_log ADD FOREIGN KEY (operator_id) REFERENCES users(id) ON DELETE SET NULL");
         console.log('[InitDB] 已为 points_log 表添加 operator_id 字段');
+      }
+      // scenes 鼠标互动字段（2026-12）
+      const mouseCols = [
+        ['mouse_event_type', "ALTER TABLE scenes ADD COLUMN mouse_event_type VARCHAR(10) DEFAULT NULL COMMENT '鼠标互动: click=点击N次 hold=按住N秒 NULL=无' AFTER choice_delay"],
+        ['mouse_trigger_second', "ALTER TABLE scenes ADD COLUMN mouse_trigger_second INT DEFAULT 0 COMMENT '视频第几秒触发鼠标互动' AFTER mouse_event_type"],
+        ['mouse_click_count', "ALTER TABLE scenes ADD COLUMN mouse_click_count INT DEFAULT 3 COMMENT '点击模式:需要点击次数' AFTER mouse_trigger_second"],
+        ['mouse_hold_seconds', "ALTER TABLE scenes ADD COLUMN mouse_hold_seconds DECIMAL(5,2) DEFAULT 2 COMMENT '按住模式:需连续按住秒数' AFTER mouse_click_count"],
+        ['mouse_timer', "ALTER TABLE scenes ADD COLUMN mouse_timer INT DEFAULT 0 COMMENT '鼠标互动判定限时(秒),0=不限时' AFTER mouse_hold_seconds"],
+        ['mouse_fail_scene_id', "ALTER TABLE scenes ADD COLUMN mouse_fail_scene_id INT DEFAULT NULL COMMENT '未完成鼠标互动时跳转的失败场景' AFTER mouse_timer"]
+      ];
+      for (const [col, ddl] of mouseCols) {
+        const [mcCols] = await conn.query("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME='scenes' AND COLUMN_NAME=?", [dbName, col]);
+        if (mcCols.length === 0) {
+          await conn.query(ddl);
+          console.log('[InitDB] 已为 scenes 表添加 ' + col + ' 字段');
+        }
+      }
+      // 鼠标互动失败场景外键（自引用）
+      const [mfkRows] = await conn.query("SELECT CONSTRAINT_NAME FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA=? AND TABLE_NAME='scenes' AND CONSTRAINT_TYPE='FOREIGN KEY' AND CONSTRAINT_NAME='fk_scenes_mouse_fail'", [dbName]);
+      if (mfkRows.length === 0) {
+        try {
+          await conn.query("ALTER TABLE scenes ADD CONSTRAINT fk_scenes_mouse_fail FOREIGN KEY (mouse_fail_scene_id) REFERENCES scenes(id) ON DELETE SET NULL");
+          console.log('[InitDB] 已为 scenes 表添加 fk_scenes_mouse_fail 外键');
+        } catch (e) {
+          console.warn('[InitDB] fk_scenes_mouse_fail 外键创建失败(可忽略):', e.message);
+        }
+      }
+      // 旧版单条鼠标互动配置 → scene_mouse_events 表迁移（仅新表为空时执行一次）
+      // trigger_second 列若还是旧 INT 类型则升级为 DECIMAL(6,2)（支持 0.5 步进）
+      const [tsCol] = await conn.query("SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME='scene_mouse_events' AND COLUMN_NAME='trigger_second'", [dbName]);
+      if (tsCol.length > 0 && tsCol[0].DATA_TYPE !== 'decimal') {
+        await conn.query('ALTER TABLE scene_mouse_events MODIFY COLUMN trigger_second DECIMAL(6,2) DEFAULT 0');
+        console.log('[InitDB] scene_mouse_events.trigger_second 已升级为 DECIMAL(6,2)');
+      }
+      const [meCount] = await conn.query('SELECT COUNT(*) AS cnt FROM scene_mouse_events');
+      if (meCount[0].cnt === 0) {
+        const [oldRows] = await conn.query(
+          "SELECT id, mouse_event_type, mouse_trigger_second, mouse_click_count, mouse_hold_seconds, mouse_timer, mouse_fail_scene_id FROM scenes WHERE mouse_event_type IS NOT NULL");
+        for (const r of oldRows) {
+          await conn.query(
+            `INSERT INTO scene_mouse_events (scene_id, event_type, trigger_second, click_count, hold_seconds, timer, fail_scene_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [r.id, r.mouse_event_type, r.mouse_trigger_second || 0, r.mouse_click_count || 3,
+             parseFloat(r.mouse_hold_seconds) || 2, r.mouse_timer || 0, r.mouse_fail_scene_id || null]);
+        }
+        if (oldRows.length > 0) console.log('[InitDB] 已迁移 ' + oldRows.length + ' 条旧版单条鼠标互动配置到 scene_mouse_events 表');
       }
     } catch (e) {
       console.warn('[InitDB] 补齐旧表缺失字段失败 (可能已存在):', e.message);

@@ -4,6 +4,102 @@ const { authenticate, authorize } = require('../middleware/auth');
 
 const router = express.Router();
 
+// ═══ 鼠标互动事件列表校验（新版: 一场景多条, POST/PUT 共用） ═══
+// body.mouse_events 未提供返回 null; 提供则返回 {error} 或 行数组（全量替换）
+async function parseMouseEventList(body, sceneGameId) {
+  if (body.mouse_events === undefined) return null;
+  const list = Array.isArray(body.mouse_events) ? body.mouse_events : [];
+  if (list.length > 20) return { error: '鼠标互动事件最多 20 条' };
+  const rows = [];
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i] || {};
+    const type = e.event_type;
+    if (!['click', 'hold'].includes(type)) {
+      return { error: `第 ${i + 1} 条鼠标互动的 event_type 仅支持 click / hold` };
+    }
+    const clampInt = (v, min, max, def) => {
+      const n = parseInt(v);
+      if (isNaN(n) || n < min) return def < min ? min : def;
+      return n > max ? max : n;
+    };
+    let hold = parseFloat(e.hold_seconds);
+    if (isNaN(hold) || hold < 0.5) hold = 0.5;
+    else if (hold > 600) hold = 600;
+
+    let failId = e.fail_scene_id ? parseInt(e.fail_scene_id) : null;
+    if (failId) {
+      // 失败场景必须存在, 且与本场景同游戏（避免跨游戏引用）
+      const [rows2] = await pool.query('SELECT id, game_id FROM scenes WHERE id = ?', [failId]);
+      if (rows2.length === 0) return { error: `第 ${i + 1} 条鼠标互动的失败跳转场景不存在` };
+      if (sceneGameId && rows2[0].game_id && rows2[0].game_id !== sceneGameId) {
+        return { error: `第 ${i + 1} 条鼠标互动的失败跳转场景属于其他游戏, 不能跨游戏引用` };
+      }
+    }
+    let trig = parseFloat(e.trigger_second);
+    if (isNaN(trig) || trig < 0) trig = 0;
+    else if (trig > 36000) trig = 36000;
+
+    rows.push([
+      type,
+      trig,
+      clampInt(e.click_count, 1, 1000, 3),
+      hold,
+      clampInt(e.timer, 0, 36000, 0),
+      failId,
+      i  // sort_order = 数组顺序
+    ]);
+  }
+  return rows;
+}
+
+// ═══ 鼠标互动字段校验（旧版单条, 兼容保留） ═══
+// 返回 { error } 或 字段键值对字典
+async function parseMouseFields(body, sceneGameId) {
+  const t = body.mouse_event_type;
+  if (t !== undefined && t !== null && t !== '' && !['click', 'hold'].includes(t)) {
+    return { error: 'mouse_event_type 仅支持 click / hold' };
+  }
+  const out = {};
+  if (t !== undefined) out.mouse_event_type = t || null;
+
+  const intField = (key, min, max) => {
+    if (body[key] === undefined) return null;
+    const n = parseInt(body[key]);
+    if (isNaN(n) || n < min) return { key, value: min };
+    if (max !== undefined && n > max) return { key, value: max };
+    return { key, value: n };
+  };
+  const trig = intField('mouse_trigger_second', 0, 36000);
+  if (trig) out[trig.key] = trig.value;
+  const clicks = intField('mouse_click_count', 1, 1000);
+  if (clicks) out[clicks.key] = clicks.value;
+  const timer = intField('mouse_timer', 0, 36000);
+  if (timer) out[timer.key] = timer.value;
+
+  if (body.mouse_hold_seconds !== undefined) {
+    const h = parseFloat(body.mouse_hold_seconds);
+    if (isNaN(h) || h < 0.5) out.mouse_hold_seconds = 0.5;
+    else if (h > 600) out.mouse_hold_seconds = 600;
+    else out.mouse_hold_seconds = h;
+  }
+
+  if (body.mouse_fail_scene_id !== undefined) {
+    const fid = body.mouse_fail_scene_id ? parseInt(body.mouse_fail_scene_id) : null;
+    if (fid) {
+      // 失败场景必须存在，且与本场景同游戏（避免跨游戏引用）
+      const [rows] = await pool.query('SELECT id, game_id FROM scenes WHERE id = ?', [fid]);
+      if (rows.length === 0) return { error: '失败跳转场景不存在' };
+      if (sceneGameId && rows[0].game_id && rows[0].game_id !== sceneGameId) {
+        return { error: '失败跳转场景属于其他游戏，不能跨游戏引用' };
+      }
+      out.mouse_fail_scene_id = fid;
+    } else {
+      out.mouse_fail_scene_id = null;
+    }
+  }
+  return out;
+}
+
 // 获取所有场景（管理用）
 router.get('/', authenticate, authorize('admin', 'editor'), async (req, res) => {
   try {
@@ -51,6 +147,12 @@ router.get('/:id', authenticate, async (req, res) => {
     if (rows.length === 0) return res.status(404).json({ error: '场景不存在' });
 
     const scene = rows[0];
+
+    // 鼠标互动事件列表（按触发秒排序）
+    const [mEvents] = await pool.query(
+      'SELECT id, event_type, trigger_second, click_count, hold_seconds, timer, fail_scene_id, sort_order FROM scene_mouse_events WHERE scene_id = ? ORDER BY trigger_second, sort_order, id',
+      [scene.id]);
+    scene.mouse_events = mEvents;
 
     // 获取选择项
     const [choices] = await pool.query(`
@@ -114,12 +216,34 @@ router.post('/', authenticate, authorize('admin', 'editor'), async (req, res) =>
       }
     }
 
+    // 鼠标互动字段（类型/触发秒/点击次数/按住秒数/限时/失败场景）
+    const mouse = await parseMouseFields(req.body, sceneGameId);
+    if (mouse.error) return res.status(400).json({ error: mouse.error });
+
+    // 新版鼠标互动事件列表（一场景多条）
+    const mEvents = await parseMouseEventList(req.body, sceneGameId);
+    if (mEvents && mEvents.error) return res.status(400).json({ error: mEvents.error });
+
     const [result] = await pool.query(
-      `INSERT INTO scenes (video_id, title, title_i18n, description, chapter, is_start, is_ending, ending_id, choice_timer, choice_delay, sort_order, game_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO scenes (video_id, title, title_i18n, description, chapter, is_start, is_ending, ending_id, choice_timer, choice_delay, sort_order, game_id,
+        mouse_event_type, mouse_trigger_second, mouse_click_count, mouse_hold_seconds, mouse_timer, mouse_fail_scene_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [video_id, title, req.body.title_i18n || null, description || '', chapter || null, is_start ? 1 : 0, is_ending ? 1 : 0,
-       ending_id || null, choice_timer || 10, choice_delay || 0, sort_order || 0, sceneGameId]
+       ending_id || null, choice_timer || 10, choice_delay || 0, sort_order || 0, sceneGameId,
+       mouse.mouse_event_type || null, mouse.mouse_trigger_second || 0, mouse.mouse_click_count || 3,
+       mouse.mouse_hold_seconds || 2, mouse.mouse_timer || 0, mouse.mouse_fail_scene_id || null]
     );
+    const newSceneId = result.insertId;
+
+    // 写入鼠标互动事件列表
+    if (mEvents) {
+      for (const row of mEvents) {
+        await pool.query(
+          `INSERT INTO scene_mouse_events (scene_id, event_type, trigger_second, click_count, hold_seconds, timer, fail_scene_id, sort_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [newSceneId, ...row]);
+      }
+    }
     res.status(201).json({ message: '场景创建成功', scene: { id: result.insertId, title } });
   } catch (err) {
     console.error('[Scenes] 创建失败:', err);
@@ -202,9 +326,34 @@ router.put('/:id', authenticate, authorize('admin', 'editor'), async (req, res) 
     if (choice_delay !== undefined) { fields.push('choice_delay = ?'); values.push(parseInt(choice_delay)); }
     if (sort_order !== undefined) { fields.push('sort_order = ?'); values.push(parseInt(sort_order)); }
 
-    if (fields.length === 0) return res.status(400).json({ error: '没有要更新的字段' });
-    values.push(req.params.id);
-    await pool.query(`UPDATE scenes SET ${fields.join(', ')} WHERE id = ?`, values);
+    // 鼠标互动字段（!== undefined 才更新, 未传不动）
+    const mouse = await parseMouseFields(req.body, sceneGameId);
+    if (mouse.error) return res.status(400).json({ error: mouse.error });
+    for (const [k, v] of Object.entries(mouse)) {
+      fields.push(`${k} = ?`);
+      values.push(v);
+    }
+
+    // 新版鼠标互动事件列表（一场景多条, 提供即全量替换）
+    const mEvents = await parseMouseEventList(req.body, sceneGameId);
+    if (mEvents && mEvents.error) return res.status(400).json({ error: mEvents.error });
+
+    if (fields.length === 0 && !mEvents) return res.status(400).json({ error: '没有要更新的字段' });
+    if (fields.length > 0) {
+      values.push(req.params.id);
+      await pool.query(`UPDATE scenes SET ${fields.join(', ')} WHERE id = ?`, values);
+    }
+
+    // 全量替换鼠标互动事件列表（先清后插）
+    if (mEvents) {
+      await pool.query('DELETE FROM scene_mouse_events WHERE scene_id = ?', [req.params.id]);
+      for (const row of mEvents) {
+        await pool.query(
+          `INSERT INTO scene_mouse_events (scene_id, event_type, trigger_second, click_count, hold_seconds, timer, fail_scene_id, sort_order)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [req.params.id, ...row]);
+      }
+    }
     res.json({ message: '场景更新成功' });
   } catch (err) {
     console.error('[Scenes] 更新失败:', err);

@@ -60,7 +60,7 @@
     <!-- ═══ 中间区：缓冲 + 大播放按钮 ═══ -->
     <div class="relative z-10 flex-1 min-h-0 flex items-center justify-center pointer-events-none">
       <div v-if="isBuffering" class="w-12 h-12 border-4 border-white/20 border-t-brand-purple rounded-full animate-spin"></div>
-      <div v-else-if="!isPlaying && !choicesActive && !activeDialogueNode"
+      <div v-else-if="!uiPlaying && !choicesActive && !activeDialogueNode"
         class="w-16 h-16 sm:w-20 sm:h-20 flex items-center justify-center rounded-full bg-black/50 border border-white/25 text-white">
         <svg viewBox="0 0 24 24" class="w-8 h-8 sm:w-10 sm:h-10 ml-1" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
       </div>
@@ -117,7 +117,17 @@
           <!-- 对白选项（提问）：子节点作为候选项按钮 -->
           <div v-else
             class="dlg-box border border-amber-200/25 rounded-xl pt-[2rem] px-4 py-3 backdrop-blur-[3px]">
-            <span class="block text-sm sm:text-base text-white leading-relaxed whitespace-pre-wrap mb-2">{{ activeDialogueNode.text }}</span>
+            <div class="flex items-start gap-2 flex-wrap mb-2">
+              <span class="block text-sm sm:text-base text-white leading-relaxed whitespace-pre-wrap">{{ activeDialogueNode.text }}</span>
+              <!-- 提问节点自身属性影响标记：回答该提问时结算 -->
+              <span v-for="eff in dialogueOptionEffects(activeDialogueNode.id)" :key="eff.attr_id"
+                class="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] border"
+                :class="eff.delta >= 0
+                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
+                  : 'bg-red-500/15 border-red-400/30 text-red-300'">
+                {{ eff.attr_name }} {{ eff.delta >= 0 ? '+' : '' }}{{ eff.delta }}
+              </span>
+            </div>
             <div class="flex flex-col gap-1.5">
               <button v-for="opt in activeDialogueOptions" :key="opt.id"
                 class="text-left px-3 py-2 rounded-lg border transition-colors text-sm"
@@ -156,6 +166,54 @@
       </div>
     </div>
 
+    <!-- ═══ 鼠标互动层（触发时暂停视频, 完成点击N次/按住N秒才继续; 右下角大图标提示, 画面不变暗） ═══ -->
+    <div v-if="mouseEventActive" class="mouse-qte-overlay absolute inset-0 z-40"
+      @pointerdown.prevent="onMousePtrDown"
+      @pointerup="onMousePtrUp"
+      @pointercancel="onMousePtrUp"
+      @pointerleave="onMousePtrUp"
+      @contextmenu.prevent>
+      <!-- 右下角：大圆盘 + 光标箭头 + 指引手（位置/大小按参考图） -->
+      <div class="absolute bottom-[4%] right-[3%] pointer-events-none">
+        <div class="relative w-24 h-24 sm:w-40 sm:h-40">
+          <!-- 按住进度环（贴圆盘边缘） -->
+          <svg v-if="mouseType === 'hold'" viewBox="0 0 100 100" class="absolute inset-0 w-full h-full -rotate-90 z-10">
+            <circle cx="50" cy="50" r="48" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="2.5" />
+            <circle cx="50" cy="50" r="48" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round"
+              class="mouse-hold-ring" :style="{ '--hp': holdProgress }" />
+          </svg>
+          <!-- 点击模式：圆盘内扩散波纹 -->
+          <template v-if="mouseType === 'click'">
+            <span class="mouse-big-ripple"></span>
+            <span class="mouse-big-ripple mouse-big-ripple-2"></span>
+          </template>
+          <!-- 圆盘 + 光标箭头 -->
+          <div class="mouse-qte-disc absolute inset-0 rounded-full flex items-center justify-center">
+            <svg viewBox="0 0 24 24" class="mouse-big-cursor w-9 h-9 sm:w-14 sm:h-14" fill="#fff" stroke="#3a3a3a" stroke-width="1.1" stroke-linejoin="round">
+              <path d="M4 2 L4 20 L8.5 16.5 L11.2 22.5 L14.2 21.2 L11.5 15.2 L17 14.6 Z" />
+            </svg>
+          </div>
+          <!-- 指引手（右下角, 部分探出圆盘） -->
+          <svg viewBox="0 0 24 24" class="mouse-hand absolute w-[78%] h-[78%] right-[-16%] bottom-[-30%]" fill="#fff">
+            <path d="M9 11.24V7.5C9 6.12 10.12 5 11.5 5S14 6.12 14 7.5v3.74c1.21-.81 2-2.18 2-3.74C16 5.01 13.99 3 11.5 3S7 5.01 7 7.5c0 1.56.79 2.93 2 3.74zm9.84 4.63l-4.54-2.26c-.17-.07-.35-.11-.54-.11H13v-6c0-.83-.67-1.5-1.5-1.5S10 6.67 10 7.5v10.74l-3.43-.72c-.08-.01-.15-.03-.24-.03-.31 0-.59.13-.79.33l-.79.8 4.94 4.94c.27.26.65.44 1.04.44h6.79c.75 0 1.33-.55 1.44-1.28l.75-5.27c.14-.92-.38-1.78-1.24-2.07z" />
+          </svg>
+          <!-- 计数 / 限时（小字挂在圆盘左侧/上方, 不挡画面; 多事件时带序号） -->
+          <div v-if="mouseType === 'click'" class="absolute right-full top-1/2 -translate-y-1/2 mr-3 whitespace-nowrap text-[13px] text-amber-100 bg-black/50 rounded-full px-3 py-1 tabular-nums">
+            <span v-if="mouseEvents.length > 1" class="text-white/60 mr-1">[{{ mouseEventIndex + 1 }}/{{ mouseEvents.length }}]</span>点击 <span class="font-bold text-white">{{ mouseClicks }}</span><span class="text-white/60"> / {{ mouseRequired }}</span>
+          </div>
+          <div v-if="mouseTimerLeft > 0" class="absolute bottom-full mb-2 right-0 whitespace-nowrap text-xs tabular-nums bg-black/50 rounded-full px-2.5 py-1"
+            :class="mouseTimerLeft <= 3 ? 'text-red-400 font-bold' : 'text-white/70'">⏱ {{ mouseTimerLeft }}s</div>
+        </div>
+      </div>
+      <!-- 完成 / 失败 闪现提示 -->
+      <div v-if="mouseSuccess" class="absolute inset-0 flex items-center justify-center pointer-events-none">
+        <div class="mouse-done-badge w-20 h-20 rounded-full bg-emerald-500/25 border-2 border-emerald-400/60 flex items-center justify-center text-emerald-300 text-4xl font-bold">✓</div>
+      </div>
+      <div v-if="mouseFailed" class="absolute inset-0 flex items-center justify-center pointer-events-none">
+        <div class="mouse-done-badge w-20 h-20 rounded-full bg-red-500/25 border-2 border-red-400/60 flex items-center justify-center text-red-300 text-4xl font-bold">✗</div>
+      </div>
+    </div>
+
     <!-- ═══ 属性面板已并入顶栏（与返回按钮同一行） ═══ -->
 
     <!-- ═══ 属性变化飘字（选项结算反馈, 在属性行下方避免遮挡） ═══ -->
@@ -188,7 +246,7 @@
           <!-- 播放/暂停 -->
           <button @click="togglePlay"
             class="w-11 h-11 sm:w-9 sm:h-9 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 active:bg-white/40 transition-colors text-white shrink-0">
-            <svg v-if="isPlaying" viewBox="0 0 24 24" class="w-5 h-5 sm:w-4 sm:h-4" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+            <svg v-if="uiPlaying" viewBox="0 0 24 24" class="w-5 h-5 sm:w-4 sm:h-4" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
             <svg v-else viewBox="0 0 24 24" class="w-5 h-5 sm:w-4 sm:h-4 ml-0.5" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
           </button>
 
@@ -329,8 +387,8 @@
             </div>
           </div>
 
-          <!-- 跳过 + 全屏按钮（始终显示，靠右） -->
-          <button @click="skipScene"
+          <!-- 跳过 + 全屏按钮（始终显示，靠右; 鼠标互动期间隐藏跳过防绕过） -->
+          <button v-if="!mouseEventActive" @click="skipScene"
             class="w-9 h-9 sm:w-9 sm:h-9 flex items-center justify-center rounded-full bg-white/15 hover:bg-white/30 active:bg-white/40 transition-colors text-white shrink-0 ml-auto"
             title="跳过">
             <svg viewBox="0 0 24 24" class="w-4 h-4 sm:w-4 sm:h-4" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
@@ -428,6 +486,8 @@ const { isMobile, updateMobileDetection } = useMobileDetection()
 
 // 播放状态
 const isPlaying = ref(false)
+// UI 层的"播放中"状态：鼠标互动（QTE）期间视频实际暂停, 但界面保持正常播放的样子（无暂停按钮/控制栏自动隐藏）
+const uiPlaying = computed(() => isPlaying.value || mouseEventActive.value)
 const isBuffering = ref(false)
 const videoCurrentTime = ref(0)  // 供 choice_delay 弹出检测 + 对白触发
 const videoDuration = ref(0)     // 供 skipScene 用
@@ -579,9 +639,8 @@ const activeDialogueOptions = computed(() => {
 
 // ═══ 对白自动播放（勾选后普通对白 3 秒倒计时自动推进下一条） ═══
 // 提问(option)节点不自动跳——选项影响属性结算, 必须玩家手动选择
-// 开关状态存 localStorage, 跨场景/刷新保持
-const AUTO_PLAY_KEY = 'pg_dialogue_auto'
-const dialogueAuto = ref(localStorage.getItem(AUTO_PLAY_KEY) === '1')
+// 默认一律手动：不持久化, 每次进游戏从手动开始, 玩家当场开启仅本局有效
+const dialogueAuto = ref(false)
 const autoCountdown = ref(0)
 let autoTimer = null
 
@@ -606,7 +665,6 @@ function startAutoTimer() {
 
 function toggleDialogueAuto() {
   dialogueAuto.value = !dialogueAuto.value
-  try { localStorage.setItem(AUTO_PLAY_KEY, dialogueAuto.value ? '1' : '0') } catch (e) { /* 隐私模式忽略 */ }
   if (dialogueAuto.value) startAutoTimer()
   else clearAutoTimer()
 }
@@ -670,13 +728,18 @@ const attrFloatTop = computed(() => {
 
 // 检测触发（onTimeUpdate 调用）：视频播到根对白 show_time → 暂停视频开始对白
 function checkDialogueTrigger() {
-  if (dialogueActiveId.value || choicesActive.value) return
+  if (dialogueActiveId.value || choicesActive.value || mouseEventActive.value) return
   const now = videoCurrentTime.value
   const next = sceneDialogues.value.find(
-    d => !d.parent_id && !shownDialogueIds.has(d.id) && now >= d.show_time
+    d => !d.parent_id && !shownDialogueIds.has(d.id) && now >= d.show_time && !isDeadQuestion(d)
   )
   if (!next) return
   startDialogue(next)
+}
+
+// 死提问：没挂任何选项的提问节点 —— 玩家无法作答, 弹出会永久卡死（编辑失误的数据, 跳过不弹）
+function isDeadQuestion(node) {
+  return node.node_type === 'option' && nodeChildren(node.id).length === 0
 }
 
 function startDialogue(node) {
@@ -692,9 +755,10 @@ function startDialogue(node) {
 function advanceDialogue() {
   clearAutoTimer()  // 手动点击取消本轮倒计时（自动触发路径已先清掉自己）
   const node = activeDialogueNode.value
-  if (!node || node.node_type === 'option') return  // option 节点必须点选项推进
+  // option 节点必须点选项推进（死提问除外——没有选项可点, 点哪都关闭对白避免卡死）
+  if (!node || (node.node_type === 'option' && !isDeadQuestion(node))) return
   const children = nodeChildren(node.id)
-  const next = children.find(c => !shownDialogueIds.has(c.id))
+  const next = children.find(c => !shownDialogueIds.has(c.id) && !isDeadQuestion(c))
   if (next) {
     startDialogue(next)
     return
@@ -720,15 +784,140 @@ async function pickDialogueOption(childId) {
   // 属性影响结算（飘字 + 数值变化，服务端校验）；仅首次选择时结算
   if (!recorded) {
     if (sid != null) game.recordDialogueChoice(sid, node.id, childId)
-    game.applyDialogueEffects(childId)
+    // 提问节点自身的影响先结算一次，再结算所选选项的影响（串行，避免属性快照竞争）
+    game.applyDialogueEffects(node.id).then(() => game.applyDialogueEffects(childId))
   }
-  const next = nodeChildren(childId).find(c => !shownDialogueIds.has(c.id))
+  const next = nodeChildren(childId).find(c => !shownDialogueIds.has(c.id) && !isDeadQuestion(c))
   if (next) {
     startDialogue(next)
   } else {
     // 该选项下没有后续内容：关闭并恢复视频
     videoEl.value?.play().catch(() => {})
   }
+}
+
+// ═══ 鼠标互动（QTE）：视频播到触发秒 → 暂停 → 完成点击N次/连续按住N秒 → 自动继续播放 ═══
+// 一场景可配多个事件（scene_mouse_events, 按触发秒依次触发）; 配了限时且超时 → 跳失败场景; timer=0 不限时
+const mouseEventActive = ref(false)   // 互动进行中（视频暂停 + 提示层显示）
+const mouseEventIndex = ref(0)        // 下一个待触发的事件下标（完成后递增, 走完全部 = 本场景完成）
+const mouseCfg = ref(null)            // 当前激活事件的配置
+const mouseSuccess = ref(false)       // 完成闪现 ✓
+const mouseFailed = ref(false)        // 超时闪现 ✗
+const mouseClicks = ref(0)            // 点击模式：已点次数
+const holdProgress = ref(0)           // 按住模式：进度 0~1
+const mouseTimerLeft = ref(0)         // 限时剩余秒数（0=不限时）
+let mouseHoldInterval = null
+let mouseTimerInterval = null
+
+// 当前场景的事件列表（按触发秒排序）
+const mouseEvents = computed(() => {
+  const list = Array.isArray(game.currentScene?.mouse_events) ? game.currentScene.mouse_events : []
+  return list.map(e => ({
+    event_type: e.event_type,
+    trigger_second: parseFloat(e.trigger_second) || 0,
+    click_count: parseInt(e.click_count) || 3,
+    hold_seconds: parseFloat(e.hold_seconds) || 2,
+    timer: parseInt(e.timer) || 0,
+    fail_scene_id: e.fail_scene_id || null
+  })).sort((a, b) => a.trigger_second - b.trigger_second)
+})
+// 本场景全部事件是否已完成
+const mouseEventDone = computed(() => mouseEventIndex.value >= mouseEvents.value.length)
+const mouseType = computed(() => mouseCfg.value?.event_type || '')
+const mouseRequired = computed(() => mouseCfg.value?.click_count || 3)
+const mouseHoldRequired = computed(() => mouseCfg.value?.hold_seconds || 2)
+
+function clearMouseEventTimers() {
+  if (mouseHoldInterval) { clearInterval(mouseHoldInterval); mouseHoldInterval = null }
+  if (mouseTimerInterval) { clearInterval(mouseTimerInterval); mouseTimerInterval = null }
+}
+
+function resetMouseEventState() {
+  clearMouseEventTimers()
+  mouseEventActive.value = false
+  mouseEventIndex.value = 0
+  mouseCfg.value = null
+  mouseSuccess.value = false
+  mouseFailed.value = false
+  mouseClicks.value = 0
+  holdProgress.value = 0
+  mouseTimerLeft.value = 0
+}
+
+// onTimeUpdate 调用：到达下一个未完成事件的触发秒且当前无其他交互层 → 触发
+function checkMouseEvent() {
+  if (mouseEventActive.value || mouseEventDone.value) return
+  if (dialogueActiveId.value || choicesActive.value || transitionActive.value) return
+  const next = mouseEvents.value[mouseEventIndex.value]
+  if (!next) return
+  if (videoCurrentTime.value < next.trigger_second) return
+  // 触发：暂停视频，弹出右下角提示
+  mouseCfg.value = next
+  mouseEventActive.value = true
+  mouseClicks.value = 0
+  holdProgress.value = 0
+  videoEl.value?.pause()
+  if (next.timer > 0) {
+    mouseTimerLeft.value = next.timer
+    const endAt = Date.now() + next.timer * 1000
+    mouseTimerInterval = setInterval(() => {
+      mouseTimerLeft.value = Math.max(0, Math.ceil((endAt - Date.now()) / 1000))
+      if (mouseTimerLeft.value <= 0) failMouseEvent()
+    }, 250)
+  }
+}
+
+// 提示层按下：点击模式计数 / 按住模式开始计时
+function onMousePtrDown() {
+  if (!mouseEventActive.value || mouseEventDone.value) return
+  const cfg = mouseCfg.value
+  if (!cfg) return
+  if (cfg.event_type === 'click') {
+    mouseClicks.value++
+    if (mouseClicks.value >= mouseRequired.value) completeMouseEvent()
+    return
+  }
+  // hold：一次性连续按住，计时中忽略重复按下
+  if (mouseHoldInterval) return
+  const startAt = performance.now()
+  mouseHoldInterval = setInterval(() => {
+    const held = (performance.now() - startAt) / 1000
+    holdProgress.value = Math.min(1, held / mouseHoldRequired.value)
+    if (holdProgress.value >= 1) completeMouseEvent()
+  }, 50)
+}
+
+// 提示层抬起/取消/移出：按住模式松开即重置（中途松开重新计）
+function onMousePtrUp() {
+  if (mouseHoldInterval) { clearInterval(mouseHoldInterval); mouseHoldInterval = null }
+  holdProgress.value = 0
+}
+
+function completeMouseEvent() {
+  clearMouseEventTimers()
+  mouseEventActive.value = false
+  mouseEventIndex.value++  // 推进到下一个事件（全部完成后 mouseEventDone 为 true, 不再触发）
+  holdProgress.value = 0
+  mouseSuccess.value = true
+  setTimeout(() => { mouseSuccess.value = false }, 800)
+  videoEl.value?.play().catch(() => {})
+}
+
+async function failMouseEvent() {
+  clearMouseEventTimers()
+  mouseEventActive.value = false
+  mouseEventIndex.value++  // 本事件按失败处理, 推进到下一个
+  mouseFailed.value = true
+  const failId = mouseCfg.value?.fail_scene_id
+  setTimeout(async () => {
+    mouseFailed.value = false
+    if (failId) {
+      await game.goToSceneById(failId)  // 跳转失败场景（loadScene → playScene 会重置本状态）
+    } else {
+      // 未配置失败场景：自动继续播放
+      videoEl.value?.play().catch(() => {})
+    }
+  }, 900)
 }
 
 // ═══ 过场动画（无选项场景自动流转） ═══
@@ -772,7 +961,7 @@ function choiceVars(c) {
 const controlsVisible = ref(true)
 let hideControlsTimer = null
 const shouldKeepControls = computed(() =>
-  !isPlaying.value || isBuffering.value || choicesActive.value ||
+  !uiPlaying.value || isBuffering.value || choicesActive.value ||
   showMoreMenu.value || showSpeedMenu.value || showBackMenu.value ||
   showPropPanel.value
 )
@@ -963,6 +1152,7 @@ function onPlaying() { isBuffering.value = false }
 function onTimeUpdate() {
   videoCurrentTime.value = videoEl.value?.currentTime || 0
   checkDialogueTrigger()
+  checkMouseEvent()
   checkChoicePopup()
 }
 function onDurationChange() {
@@ -1001,7 +1191,7 @@ function onEnded() {
 function togglePlay() {
   const v = videoEl.value
   if (!v) return
-  if (dialogueActiveId.value || choicesActive.value) return  // 对白/选项期间不允许手动播放
+  if (dialogueActiveId.value || choicesActive.value || mouseEventActive.value) return  // 对白/选项/鼠标互动期间不允许手动播放
   if (v.paused) v.play()
   else v.pause()
 }
@@ -1016,6 +1206,7 @@ function replayScene() {
 function restartVideo() {
   const v = videoEl.value
   if (!v) return
+  resetMouseEventState()  // 重播重新武装本场景的鼠标互动
   v.pause()
   if (v.currentTime < 0.05) { v.play().catch(() => {}); return }
   v.addEventListener('seeked', () => v.play().catch(() => {}), { once: true })
@@ -1025,6 +1216,7 @@ function restartVideo() {
 function skipScene() {
   const v = videoEl.value
   if (!v) return
+  if (mouseEventActive.value) return  // 鼠标互动期间不允许跳过（防绕过互动条件）
   // 跳到视频末尾，触发 onEnded 逻辑（弹选项 / 直接跳转 / 进结局页）
   v.currentTime = (videoDuration.value || v.duration || 0) - 0.1
 }
@@ -1137,6 +1329,7 @@ async function playScene() {
   dialogueChosenId.value = null
   shownDialogueIds.clear()
   clearAutoTimer()  // 场景切换取消对白自动推进倒计时
+  resetMouseEventState()  // 场景切换重置鼠标互动状态
   isBuffering.value = true
   videoCurrentTime.value = 0
   videoDuration.value = 0
@@ -1178,7 +1371,7 @@ function autoJumpChoice(scene) {
 function checkChoicePopup() {
   const scene = game.currentScene
   if (!scene || !scene.choices || !scene.choices.length) return
-  if (choicesActive.value) return
+  if (choicesActive.value || mouseEventActive.value) return
   const delay = scene.choice_delay
   if (!delay || delay <= 0) return
   if (videoCurrentTime.value >= delay) {
@@ -1363,6 +1556,7 @@ onBeforeUnmount(() => {
   playRequestId++
   transitionActive.value = false  // 中断进行中的过场动画
   clearAutoTimer()
+  clearMouseEventTimers()  // 清理鼠标互动计时器
   if (hideControlsTimer) { clearTimeout(hideControlsTimer); hideControlsTimer = null }
   document.removeEventListener('fullscreenchange', onFullscreenChange)
   unbindVideoEvents(videoEl.value)
@@ -1378,6 +1572,42 @@ onBeforeUnmount(() => {
 </script>
 
 <style>
+/* ═══ 鼠标互动（QTE）提示动画 ═══ */
+.mouse-qte-overlay { touch-action: none; user-select: none; }
+/* 右下角大圆盘（仿参考图: 淡色圆盘 + 光标箭头 + 指引手） */
+.mouse-qte-disc {
+  background: radial-gradient(circle at 35% 30%, rgba(252, 250, 242, 0.95), rgba(190, 183, 162, 0.85) 78%);
+  box-shadow: 0 6px 30px rgba(0, 0, 0, 0.4), inset 0 0 18px rgba(255, 255, 255, 0.35);
+}
+.mouse-big-cursor { filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.35)); animation: mouse-press 1s ease-out infinite; transform-origin: top left; }
+@keyframes mouse-press {
+  0%, 100% { transform: scale(1); }
+  10% { transform: scale(0.85); }
+  22% { transform: scale(1); }
+}
+.mouse-hand { filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.5)); }
+/* 点击模式：圆盘内扩散大波纹 */
+.mouse-big-ripple {
+  position: absolute; inset: 12%; border-radius: 9999px;
+  border: 2px solid rgba(251, 191, 36, 0.8);
+  animation: mouse-ripple 1.1s ease-out infinite;
+}
+.mouse-big-ripple-2 { animation-delay: 0.55s; }
+@keyframes mouse-ripple {
+  0% { transform: scale(0.35); opacity: 0.9; }
+  100% { transform: scale(1.45); opacity: 0; }
+}
+/* 按住模式：进度环（--hp 0~1, 圆周长 2π*48≈301.59） */
+.mouse-hold-ring {
+  stroke-dasharray: 301.59;
+  stroke-dashoffset: calc(301.59 * (1 - var(--hp, 0)));
+}
+.mouse-done-badge { animation: mouse-done-pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1); }
+@keyframes mouse-done-pop {
+  0% { transform: scale(0.3); opacity: 0; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
 /* ═══ 属性变化飘字（选项结算反馈） ═══ */
 .attr-float {
   animation: attr-float-up 2.2s ease forwards;

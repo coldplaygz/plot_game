@@ -331,6 +331,20 @@ export const useGameStore = defineStore('game', () => {
     }
   }
 
+  // 鼠标互动失败：直接跳转到指定失败场景（服务端 /play/scene/:id 校验场景存在）
+  async function goToSceneById(sceneId) {
+    let res
+    try {
+      res = await get('/play/scene/' + sceneId, langParam())
+    } catch (e) {
+      toast.show(e.message || '场景加载失败')
+      return false
+    }
+    if (res.error || !res.scene) { toast.show(res.error || '场景加载失败'); return false }
+    loadScene(res.scene)
+    return true
+  }
+
   // 手动存档已移除：改为过场景自动存档（autoSave），读档入口为"继续游戏"（continueGame）
 
   async function loadGame(saveId) {
@@ -401,7 +415,7 @@ export const useGameStore = defineStore('game', () => {
     gameAttributes, dialogueEffectMap, attrChangeAnims,
     choiceDelayId, timerInterval, showingChoices, currentAudioEl,
     playSeconds, playerName, pendingPlayerName, randomPlayerName,
-    startNewGame, loadScene, makeChoice, backtrack,
+    startNewGame, loadScene, makeChoice, backtrack, goToSceneById,
     applyDialogueEffects,
     recordDialogueChoice, getRecordedChoice, clearSceneDialogueHistory, clearAllDialogueHistory,
     loadGame, continueGame, autoSave,

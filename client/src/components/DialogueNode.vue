@@ -14,6 +14,9 @@
         <div :class="textClass">
           <span v-if="node.node_type === 'option'" class="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] mr-1 bg-amber-500/15 text-amber-400">❓ 提问</span>
           <span v-else-if="node._isChoiceItem" class="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] mr-1 bg-cyan-500/15 text-cyan-400">🔘 选项</span>
+          <span v-if="node.node_type === 'option' && !node.children.length"
+            class="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] mr-1 bg-red-500/20 text-red-400"
+            title="提问没有挂任何选项，播放时会卡死——请添加选项或删除该提问">⚠️ 无选项（播放会卡死）</span>
           <span v-if="node.speaker" class="inline-flex items-center px-1.5 py-[1px] rounded text-[10px] mr-1 bg-brand-purple/15 text-brand-purple">{{ node.speaker }}</span>
           <span class="mr-1 text-text-dimmest text-[10px]">L{{ depth }}</span>{{ node.text }}
         </div>

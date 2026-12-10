@@ -128,6 +128,45 @@
         <label class="block text-xs text-text-dim mb-1">选项弹出延迟(秒, 0=视频播完)</label>
         <input v-model.number="sceneForm.choice_delay" type="number" min="0" placeholder="0=自动取视频时长" class="w-full px-3 py-[9px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[13px] outline-none focus:border-brand-purple" />
       </div>
+      <div class="mb-[14px] pt-3 border-t border-border-dim">
+        <div class="flex items-center justify-between mb-1">
+          <label class="block text-xs text-text-dim">🖱️ 鼠标互动 <span class="text-text-dimmer">(按触发秒依次执行, 触发时暂停视频)</span></label>
+          <button @click="addMouseEvent" class="inline-flex items-center px-2.5 py-1 border border-border-dim rounded-md text-[11px] text-text-muted hover:text-white hover:border-brand-purple transition-colors bg-transparent cursor-pointer">+ 添加</button>
+        </div>
+        <div v-if="!sceneForm.mouse_events.length" class="text-[11px] text-text-dimmer py-1">无互动事件</div>
+        <div v-for="(ev, idx) in sceneForm.mouse_events" :key="idx" class="mb-2 p-2.5 rounded-lg border border-border-dim bg-surface-darkest/40">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="text-[11px] text-text-dimmer">事件 {{ idx + 1 }}</span>
+            <button @click="sceneForm.mouse_events.splice(idx, 1)" class="text-[11px] text-red-400/70 hover:text-red-400 transition-colors bg-transparent border-none cursor-pointer">删除</button>
+          </div>
+          <select v-model="ev.event_type" class="w-full px-3 py-[7px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[12px] outline-none focus:border-brand-purple mb-1.5">
+            <option value="click">点击鼠标 N 次</option>
+            <option value="hold">按住鼠标 N 秒</option>
+          </select>
+          <div class="flex gap-2 mb-1.5">
+            <div class="flex-1">
+              <label class="block text-[10px] text-text-dimmer mb-0.5">触发秒</label>
+              <input v-model.number="ev.trigger_second" type="number" min="0" step="0.5" placeholder="0=开头" class="w-full px-2 py-[6px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[12px] outline-none focus:border-brand-purple" />
+            </div>
+            <div v-if="ev.event_type === 'click'" class="flex-1">
+              <label class="block text-[10px] text-text-dimmer mb-0.5">点击次数</label>
+              <input v-model.number="ev.click_count" type="number" min="1" class="w-full px-2 py-[6px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[12px] outline-none focus:border-brand-purple" />
+            </div>
+            <div v-if="ev.event_type === 'hold'" class="flex-1">
+              <label class="block text-[10px] text-text-dimmer mb-0.5">按住秒</label>
+              <input v-model.number="ev.hold_seconds" type="number" min="0.5" step="0.5" class="w-full px-2 py-[6px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[12px] outline-none focus:border-brand-purple" />
+            </div>
+            <div class="flex-1">
+              <label class="block text-[10px] text-text-dimmer mb-0.5">限时(0=不限)</label>
+              <input v-model.number="ev.timer" type="number" min="0" class="w-full px-2 py-[6px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[12px] outline-none focus:border-brand-purple" />
+            </div>
+          </div>
+          <select v-model="ev.fail_scene_id" class="w-full px-3 py-[7px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[12px] outline-none focus:border-brand-purple">
+            <option :value="null">超时后自动继续（不跳转）</option>
+            <option v-for="s in sceneFailOptions" :key="s.id" :value="s.id">超时跳转: #{{ s.id }} {{ s.title }}</option>
+          </select>
+        </div>
+      </div>
 
       <template #actions>
         <button class="inline-flex items-center gap-[5px] px-[18px] py-[9px] border-none rounded-lg text-[13px] cursor-pointer transition-all duration-200 bg-transparent border border-border-dim text-text-muted hover:text-white hover:border-brand-purple" @click="sceneModalVisible = false">取消</button>
@@ -418,9 +457,10 @@
         </div>
       </div>
 
-      <!-- 属性影响（仅选项节点：已保存的选项行内联编辑, 新建选项保存后再配） -->
-      <div v-if="isChoiceNode" class="mb-[14px] border border-fuchsia-500/25 bg-fuchsia-500/5 rounded-lg p-3">
-        <label class="block text-xs text-text-dim mb-1.5">📈 属性影响 <span class="text-text-dimmer">(玩家选中该选项时增减, 属性在 游戏属性 菜单定义)</span></label>
+      <!-- 属性影响（提问节点=回答时结算, 选项节点=选中时结算） -->
+      <div v-if="canHaveEffects" class="mb-[14px] border border-fuchsia-500/25 bg-fuchsia-500/5 rounded-lg p-3">
+        <label class="block text-xs text-text-dim mb-1.5">📈 属性影响
+          <span class="text-text-dimmer">({{ dialogueForm.node_type === 'option' ? '玩家回答该提问时结算一次' : '玩家选中该选项时增减' }}, 属性在 游戏属性 菜单定义)</span></label>
         <div v-if="!sceneAttributes.length" class="text-[11px] text-text-dimmest">
           该游戏还没有定义属性，请先到 后台 → 游戏属性 添加
         </div>
@@ -511,10 +551,25 @@ function getEmptySceneForm() {
     game_id: null,
     is_start: false, is_ending: false, ending_id: null,
     choice_timer: 10, choice_delay: 0,
+    mouse_events: [],
     title_en: '', title_ja: '', title_ko: '',
     desc_en: '', desc_ja: '', desc_ko: ''
   }
 }
+
+// 添加一条鼠标互动事件（默认: 视频开头点击1次, 不限时）
+function addMouseEvent() {
+  sceneForm.value.mouse_events.push({
+    event_type: 'click', trigger_second: 0, click_count: 1,
+    hold_seconds: 2, timer: 0, fail_scene_id: null
+  })
+}
+
+// 失败跳转场景候选：同游戏下的其他场景（当前场景自身除外）
+const sceneFailOptions = computed(() => {
+  const gid = sceneForm.value.game_id || null
+  return scenes.value.filter(s => (s.game_id || null) === gid && s.id !== editingSceneId.value)
+})
 
 // 按指定 game_id 加载视频列表（game_id 改变时调用）
 async function loadVideosByGame(gameId) {
@@ -579,6 +634,14 @@ async function openSceneModal(id) {
         ending_id: s.ending_id || null,
         choice_timer: s.choice_timer ?? 10,
         choice_delay: s.choice_delay ?? 0,
+        mouse_events: (s.mouse_events || []).map(e => ({
+          event_type: e.event_type || 'click',
+          trigger_second: e.trigger_second ?? 0,
+          click_count: e.click_count ?? 3,
+          hold_seconds: parseFloat(e.hold_seconds) || 2,
+          timer: e.timer ?? 0,
+          fail_scene_id: e.fail_scene_id || null
+        })),
         title_en: i18n.en || '',
         title_ja: i18n.ja || '',
         title_ko: i18n.ko || '',
@@ -617,7 +680,16 @@ async function saveScene() {
     is_ending: sceneForm.value.is_ending,
     ending_id: sceneForm.value.ending_id ? parseInt(sceneForm.value.ending_id) : null,
     choice_timer: parseInt(sceneForm.value.choice_timer) || 10,
-    choice_delay: parseInt(sceneForm.value.choice_delay) || 0
+    choice_delay: parseInt(sceneForm.value.choice_delay) || 0,
+    // 鼠标互动事件列表（一场景多条, 始终发送=全量替换; 空数组=清空）
+    mouse_events: sceneForm.value.mouse_events.map(e => ({
+      event_type: e.event_type,
+      trigger_second: parseInt(e.trigger_second) || 0,
+      click_count: parseInt(e.click_count) || 3,
+      hold_seconds: parseFloat(e.hold_seconds) || 2,
+      timer: parseInt(e.timer) || 0,
+      fail_scene_id: e.fail_scene_id ? parseInt(e.fail_scene_id) : null
+    }))
   }
 
   // 构建多语言 JSON
@@ -910,9 +982,14 @@ function isChildOfOption(parentId) {
 const sceneAttributes = ref([])         // 该游戏的属性定义
 const effectRows = ref([])              // 当前编辑选项的影响 [{attr_id, delta}]
 
-// 当前编辑的节点是不是"选项"（挂在提问下的 line 节点）——只有选项能配属性影响
+// 当前编辑的节点是不是"选项"（挂在提问下的 line 节点）——只有选项能配属性门槛
 const isChoiceNode = computed(() =>
   dialogueForm.value.node_type === 'line' && !!dialogueForm.value.parent_id
+)
+
+// 能配属性影响的节点：提问节点（回答该提问时结算）或 选项节点（选中时结算）
+const canHaveEffects = computed(() =>
+  dialogueForm.value.node_type === 'option' || isChoiceNode.value
 )
 
 function attrPreviewValue(row) {
@@ -1034,8 +1111,8 @@ function openDialogueEditModal(id, parentId = null, nodeType = 'line') {
         min_attr_id: found.min_attr_id || null,
         min_value: found.min_value || 0
       }
-      // 选项节点 → 顺带拉取已有属性影响（内联展示在编辑弹窗里）
-      if (isChoiceNode.value) loadEffectRows(id)
+      // 可配影响的节点（提问/选项）→ 顺带拉取已有属性影响（内联展示在编辑弹窗里）
+      if (canHaveEffects.value) loadEffectRows(id)
     }
   } else {
     dialogueForm.value = getEmptyDialogueForm()
@@ -1079,11 +1156,11 @@ async function saveDialogue() {
       savedId = r?.dialogue?.id || 0
       if (savedId) editingDialogueId.value = savedId
     }
-    // 选项节点：对白保存成功后一并保存属性影响
+    // 可配影响的节点（提问/选项）：对白保存成功后一并保存属性影响
     // （新建场景：POST /dialogues 已返回新 id，可直接挂影响；仅当无 id 时才需重开）
-    if (isChoiceNode.value && savedId > 0 && sceneAttributes.value.length && effectRows.value.some(r => r.attr_id)) {
+    if (canHaveEffects.value && savedId > 0 && sceneAttributes.value.length && effectRows.value.some(r => r.attr_id)) {
       const ok = await saveEffects()
-      if (!ok) show('对白已保存，但属性影响未保存——请重新打开该选项检查')
+      if (!ok) show('对白已保存，但属性影响未保存——请重新打开该节点检查')
     }
     show('保存成功')
     dialogueEditVisible.value = false
