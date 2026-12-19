@@ -39,6 +39,17 @@ const coverUpload = multer({
 
 // ============ 路由 ============
 
+// 图片上传字段统一处理：cover_image=封面图, mouse_hint_icon=鼠标互动提示图标
+function pickUploadFile(req, field) {
+  const f = req.files && req.files[field] && req.files[field][0];
+  return f ? f.path.replace(/\\/g, '/') : null;
+}
+function removeUploadFile(filePath) {
+  if (!filePath) return;
+  try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); }
+  catch (e) { console.warn('[Games] 删除图片文件失败:', e.message); }
+}
+
 // 多语言翻译辅助函数
 function translate(str) {
   try { return str ? JSON.parse(str) : {}; } catch { return {}; }
@@ -167,50 +178,57 @@ router.get('/:id', authenticate, async (req, res) => {
 });
 
 // 创建游戏（管理员/编辑者）
-router.post('/', authenticate, authorize('admin', 'editor'), coverUpload.single('cover_image'), async (req, res) => {
+router.post('/', authenticate, authorize('admin', 'editor'),
+  coverUpload.fields([{ name: 'cover_image', maxCount: 1 }, { name: 'mouse_hint_icon', maxCount: 1 }]),
+  async (req, res) => {
   try {
     const { title, description, category, sort_order, is_published } = req.body;
     if (!title) {
-      // 清理已上传的封面
-      if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+      // 清理已上传的图片
+      removeUploadFile(pickUploadFile(req, 'cover_image'));
+      removeUploadFile(pickUploadFile(req, 'mouse_hint_icon'));
       return res.status(400).json({ error: '游戏标题不能为空' });
     }
 
-    let coverImage = null;
-    if (req.file) {
-      coverImage = req.file.path.replace(/\\/g, '/');
-    }
+    let coverImage = pickUploadFile(req, 'cover_image');
 
     // 封面视频 ID（优先于 cover_image，二者可同时存在但前端优先用视频）
     const coverVideoId = req.body.cover_video_id ? parseInt(req.body.cover_video_id) : null;
+    // 鼠标互动提示图标（空 = 播放器用默认光标箭头）
+    const mouseHintIcon = pickUploadFile(req, 'mouse_hint_icon');
 
     const [result] = await pool.query(
-      `INSERT INTO games (title, title_i18n, cover_image, cover_video_id, description, description_i18n, category, sort_order, is_published, intro_tail_seconds, menu_position, theme_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO games (title, title_i18n, cover_image, cover_video_id, description, description_i18n, category, sort_order, is_published, intro_tail_seconds, menu_position, mouse_hint_icon, theme_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [title, req.body.title_i18n || null, coverImage, coverVideoId, description || '', req.body.description_i18n || null, category || null, parseInt(sort_order) || 0, is_published !== undefined ? (is_published ? 1 : 0) : 1,
        Number.isFinite(parseInt(req.body.intro_tail_seconds)) ? parseInt(req.body.intro_tail_seconds) : 3,
        req.body.menu_position || 'center',
+       mouseHintIcon,
        req.body.theme_id ? parseInt(req.body.theme_id) : null]
     );
 
     res.status(201).json({
       message: '游戏创建成功',
-      game: { id: result.insertId, title, cover_image: coverImage, cover_video_id: coverVideoId }
+      game: { id: result.insertId, title, cover_image: coverImage, cover_video_id: coverVideoId, mouse_hint_icon: mouseHintIcon }
     });
   } catch (err) {
-    if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+    removeUploadFile(pickUploadFile(req, 'cover_image'));
+    removeUploadFile(pickUploadFile(req, 'mouse_hint_icon'));
     console.error('[Games] 创建失败:', err);
     res.status(500).json({ error: '服务器内部错误' });
   }
 });
 
 // 更新游戏（管理员/编辑者）
-router.put('/:id', authenticate, authorize('admin', 'editor'), coverUpload.single('cover_image'), async (req, res) => {
+router.put('/:id', authenticate, authorize('admin', 'editor'),
+  coverUpload.fields([{ name: 'cover_image', maxCount: 1 }, { name: 'mouse_hint_icon', maxCount: 1 }]),
+  async (req, res) => {
   try {
     const gameId = parseInt(req.params.id);
     const [existing] = await pool.query('SELECT * FROM games WHERE id = ?', [gameId]);
     if (existing.length === 0) {
-      if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+      removeUploadFile(pickUploadFile(req, 'cover_image'));
+      removeUploadFile(pickUploadFile(req, 'mouse_hint_icon'));
       return res.status(404).json({ error: '游戏不存在' });
     }
 
@@ -230,15 +248,24 @@ router.put('/:id', authenticate, authorize('admin', 'editor'), coverUpload.singl
     if (req.body.theme_id !== undefined) { fields.push('theme_id = ?'); values.push(req.body.theme_id ? parseInt(req.body.theme_id) : null); }
 
     // 处理封面图
-    if (req.file) {
-      const coverImage = req.file.path.replace(/\\/g, '/');
+    const newCoverImage = pickUploadFile(req, 'cover_image');
+    if (newCoverImage) {
       fields.push('cover_image = ?');
-      values.push(coverImage);
+      values.push(newCoverImage);
       // 删除旧封面图
-      if (oldGame.cover_image) {
-        try { if (fs.existsSync(oldGame.cover_image)) fs.unlinkSync(oldGame.cover_image); }
-        catch (e) { console.warn('[Games] 删除旧封面失败:', e.message); }
-      }
+      removeUploadFile(oldGame.cover_image);
+    }
+
+    // 处理鼠标互动提示图标（新图替换旧图；传空字符串表示清除恢复默认光标箭头）
+    const newMouseHintIcon = pickUploadFile(req, 'mouse_hint_icon');
+    if (newMouseHintIcon) {
+      fields.push('mouse_hint_icon = ?');
+      values.push(newMouseHintIcon);
+      removeUploadFile(oldGame.mouse_hint_icon);
+    } else if (req.body.mouse_hint_icon_clear === '1') {
+      fields.push('mouse_hint_icon = ?');
+      values.push(null);
+      removeUploadFile(oldGame.mouse_hint_icon);
     }
 
     // 处理封面视频 ID（显式传入即可更新，支持置空：传空字符串表示清除）
@@ -257,7 +284,8 @@ router.put('/:id', authenticate, authorize('admin', 'editor'), coverUpload.singl
 
     res.json({ message: '游戏更新成功' });
   } catch (err) {
-    if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+    removeUploadFile(pickUploadFile(req, 'cover_image'));
+    removeUploadFile(pickUploadFile(req, 'mouse_hint_icon'));
     console.error('[Games] 更新失败:', err);
     res.status(500).json({ error: '服务器内部错误' });
   }
@@ -301,10 +329,9 @@ router.delete('/:id', authenticate, authorize('admin'), async (req, res) => {
     await pool.query('DELETE FROM scenes WHERE game_id = ?', [gameId]);
 
     // 删除封面图
-    if (game.cover_image) {
-      try { if (fs.existsSync(game.cover_image)) fs.unlinkSync(game.cover_image); }
-      catch (e) { console.warn('[Games] 删除封面失败:', e.message); }
-    }
+    removeUploadFile(game.cover_image);
+    // 删除鼠标互动提示图标
+    removeUploadFile(game.mouse_hint_icon);
 
     // 删除游戏自身
     await pool.query('DELETE FROM games WHERE id = ?', [gameId]);

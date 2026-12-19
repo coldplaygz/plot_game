@@ -16,6 +16,7 @@ export const useGameStore = defineStore('game', () => {
   const ending = ref(null)
   const currentGameId = ref(null)  // 持久化，returnToLobby 不清理
   const themeConfig = ref(null)    // 选项主题样式配置（从 /play/start 返回）
+  const mouseHintIcon = ref(null)  // 鼠标互动提示图标（每游戏可配, 空=默认光标箭头, 随场景返回）
   const sceneHistory = ref([])     // 场景历史栈（存 scene id），供"返回上一场景"
   const gameAttributes = ref([])           // 游戏自定义属性 [{id, attr_key, name, value}]（value 为当前值）
   const dialogueEffectMap = ref({})        // 对白选项影响表 {dialogue_id: [{attr_id, delta}]}
@@ -206,6 +207,7 @@ export const useGameStore = defineStore('game', () => {
 
     currentScene.value = scene
     if (scene.game_id) currentGameId.value = scene.game_id
+    mouseHintIcon.value = scene.mouse_hint_icon || null
     isEnding.value = scene.is_ending && scene.ending
     if (scene.ending) ending.value = scene.ending
     else ending.value = null
@@ -411,7 +413,7 @@ export const useGameStore = defineStore('game', () => {
   }
 
   return {
-    currentScene, isEnding, ending, currentGameId, sceneHistory, themeConfig,
+    currentScene, isEnding, ending, currentGameId, sceneHistory, themeConfig, mouseHintIcon,
     gameAttributes, dialogueEffectMap, attrChangeAnims,
     choiceDelayId, timerInterval, showingChoices, currentAudioEl,
     playSeconds, playerName, pendingPlayerName, randomPlayerName,

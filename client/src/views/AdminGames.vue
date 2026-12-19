@@ -139,6 +139,27 @@
             </div>
           </div>
         </div>
+        <!-- 鼠标互动提示图标（每游戏独立, 空=播放器默认光标箭头） -->
+        <div>
+          <label class="block text-xs text-text-dim mb-2">🖱️ 鼠标互动提示图标 <span class="text-text-dimmest">（播放器鼠标互动时显示，空 = 默认光标箭头，建议透明底 PNG/GIF）</span></label>
+          <div class="flex items-start gap-4">
+            <div class="relative shrink-0">
+              <div class="relative w-20 h-20 rounded-lg overflow-hidden border border-border-dim bg-surface-darkest flex items-center justify-center">
+                <img v-if="form.mouse_hint_preview" :src="form.mouse_hint_preview.startsWith('data:') ? form.mouse_hint_preview : '/' + form.mouse_hint_preview" alt="提示图标预览" class="w-full h-full object-contain" />
+                <span v-else class="text-text-dimmest text-[11px]">默认箭头</span>
+              </div>
+              <button v-if="form.mouse_hint_preview" type="button" class="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-black/70 text-white text-[11px] leading-none flex items-center justify-center hover:bg-red-600 transition-colors" title="清除图标（恢复默认箭头）" @click="clearMouseHintIcon">✕</button>
+            </div>
+            <div class="flex-1 min-w-0 space-y-2">
+              <button type="button" class="w-full px-3 py-2 bg-surface-darkest border border-border-dim rounded-lg text-white text-xs hover:border-brand-purple transition-all flex items-center gap-2" @click="mouseHintInput.click()">
+                <span class="text-sm">🖱️</span>
+                <span class="flex-1 text-left">{{ form.mouse_hint_preview ? '更换图标' : '上传图标' }}</span>
+                <span class="text-[10px] text-text-dimmest whitespace-nowrap">PNG/GIF/WebP</span>
+              </button>
+            </div>
+          </div>
+          <input ref="mouseHintInput" type="file" accept=".jpg,.jpeg,.png,.webp,.gif" class="hidden" @change="onMouseHintSelected" />
+        </div>
         <div class="flex flex-wrap items-center gap-4">
           <label class="flex items-center gap-2 text-xs text-text-dim cursor-pointer"><input v-model="form.is_published" type="checkbox" class="rounded" /> 发布（公开可见）</label>
           <div class="flex items-center gap-1.5">
@@ -213,11 +234,13 @@ const modalVisible = ref(false)
 const isEditing = ref(false)
 const saving = ref(false)
 const coverInput = ref(null)
+const mouseHintInput = ref(null)  // 鼠标互动提示图标上传
 
 const emptyForm = () => ({
   id: null, title: '', description: '', category: '', cover_image: null, cover_preview: null, cover_video_id: null, is_published: false,
   title_en: '', title_ja: '', title_ko: '', desc_en: '', desc_ja: '', desc_ko: '',
-  intro_tail_seconds: 3, menu_position: 'center', theme_id: null
+  intro_tail_seconds: 3, menu_position: 'center', theme_id: null,
+  mouse_hint_icon: null, mouse_hint_preview: null
 })
 
 // 开始菜单位置选项（开场页）
@@ -353,7 +376,8 @@ function openEdit(g) {
     cover_image: null, cover_preview: g.cover_video_path || g.cover_image || null, cover_video_id: g.cover_video_id || null,
     is_published: !!g.is_published,
     intro_tail_seconds: g.intro_tail_seconds ?? 3, menu_position: g.menu_position || 'center',
-    theme_id: g.theme_id || null
+    theme_id: g.theme_id || null,
+    mouse_hint_icon: null, mouse_hint_preview: g.mouse_hint_icon || null
   }
   // 编辑时同步封面视频转码状态（仍在转码则显示遮罩）
   coverVideoStatus.value = g.cover_video_id ? (g.cover_transcode_status || null) : null
@@ -514,6 +538,22 @@ function onCoverSelected() {
   reader.readAsDataURL(file)
 }
 
+// 鼠标互动提示图标：本地预览 + 随表单上传（空 = 播放器用默认光标箭头）
+function onMouseHintSelected() {
+  const file = mouseHintInput.value?.files?.[0]
+  if (!file) return
+  form.value.mouse_hint_icon = file
+  const reader = new FileReader()
+  reader.onload = (e) => { form.value.mouse_hint_preview = e.target.result }
+  reader.readAsDataURL(file)
+}
+
+function clearMouseHintIcon() {
+  form.value.mouse_hint_icon = null
+  form.value.mouse_hint_preview = null
+  if (mouseHintInput.value) mouseHintInput.value.value = ''
+}
+
 // 判断封面是否为视频（路径以 .mp4 结尾，或 data URL 的 MIME 为 video/）
 function isVideoCover(url) {
   if (!url) return false
@@ -537,6 +577,12 @@ async function saveGame() {
     const ti = buildI18n('title_'); if (ti) fd.append('title_i18n', ti)
     const di = buildI18n('desc_'); if (di) fd.append('description_i18n', di)
     if (form.value.cover_image instanceof File) fd.append('cover_image', form.value.cover_image)
+    // 鼠标互动提示图标：新文件随表单上传；编辑时清空了预览则提交清除标记（服务端恢复默认箭头）
+    if (form.value.mouse_hint_icon instanceof File) {
+      fd.append('mouse_hint_icon', form.value.mouse_hint_icon)
+    } else if (isEditing.value && !form.value.mouse_hint_preview) {
+      fd.append('mouse_hint_icon_clear', '1')
+    }
     // 封面视频 ID（编辑时始终提交，包括 null，便于清除）
     if (isEditing.value || form.value.cover_video_id) {
       fd.append('cover_video_id', form.value.cover_video_id || '')

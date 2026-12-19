@@ -2,7 +2,7 @@
   <div
     ref="rootEl"
     class="h-player fixed inset-0 flex flex-col bg-black select-none overflow-hidden overscroll-none"
-    :class="controlsVisible ? '' : 'cursor-none'"
+    :class="[controlsVisible ? '' : 'cursor-none', mouseShake ? 'mouse-shake' : '']"
     @mousemove="revealControls"
     @touchstart.passive="revealControls"
     @click="revealControls"
@@ -173,45 +173,43 @@
       @pointercancel="onMousePtrUp"
       @pointerleave="onMousePtrUp"
       @contextmenu.prevent>
-      <!-- 右下角：大圆盘 + 光标箭头 + 指引手（位置/大小按参考图） -->
+      <!-- 右下角：自定义提示图标 + 计数/限时（未配图标时不显示任何图标, 只留计数/限时小字, 画面保持干净） -->
       <div class="absolute bottom-[4%] right-[3%] pointer-events-none">
-        <div class="relative w-24 h-24 sm:w-40 sm:h-40">
-          <!-- 按住进度环（贴圆盘边缘） -->
-          <svg v-if="mouseType === 'hold'" viewBox="0 0 100 100" class="absolute inset-0 w-full h-full -rotate-90 z-10">
+        <div class="relative" :class="[game.mouseHintIcon ? 'w-24 h-24 sm:w-40 sm:h-40' : '', game.mouseHintIcon && mouseHot ? 'mouse-qte-hot' : '']">
+          <!-- 进度环（仅自定义图标时显示, 环绕图标边缘; 点击=已点比例, 按住=按住比例） -->
+          <svg v-if="game.mouseHintIcon" viewBox="0 0 100 100" class="absolute inset-0 w-full h-full -rotate-90 z-10">
             <circle cx="50" cy="50" r="48" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="2.5" />
             <circle cx="50" cy="50" r="48" fill="none" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round"
-              class="mouse-hold-ring" :style="{ '--hp': holdProgress }" />
+              class="mouse-hold-ring" :style="{ '--hp': mouseProgress }" />
           </svg>
-          <!-- 点击模式：圆盘内扩散波纹 -->
-          <template v-if="mouseType === 'click'">
+          <!-- 点击模式：图标内扩散波纹（仅自定义图标时显示） -->
+          <template v-if="game.mouseHintIcon && mouseType === 'click'">
             <span class="mouse-big-ripple"></span>
             <span class="mouse-big-ripple mouse-big-ripple-2"></span>
           </template>
-          <!-- 圆盘 + 光标箭头 -->
-          <div class="mouse-qte-disc absolute inset-0 rounded-full flex items-center justify-center">
-            <svg viewBox="0 0 24 24" class="mouse-big-cursor w-9 h-9 sm:w-14 sm:h-14" fill="#fff" stroke="#3a3a3a" stroke-width="1.1" stroke-linejoin="round">
-              <path d="M4 2 L4 20 L8.5 16.5 L11.2 22.5 L14.2 21.2 L11.5 15.2 L17 14.6 Z" />
-            </svg>
+          <!-- 自定义提示图标（未配图标 = 整块不渲染, 无默认箭头/指引手/动效） -->
+          <div v-if="game.mouseHintIcon" ref="mouseDiscRef" class="mouse-qte-icon absolute inset-0 rounded-full flex items-center justify-center">
+            <img :src="game.mouseHintIcon.startsWith('/') ? game.mouseHintIcon : '/' + game.mouseHintIcon" alt="" class="absolute inset-0 w-full h-full object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.55)]" draggable="false" />
           </div>
-          <!-- 指引手（右下角, 部分探出圆盘） -->
-          <svg viewBox="0 0 24 24" class="mouse-hand absolute w-[78%] h-[78%] right-[-16%] bottom-[-30%]" fill="#fff">
-            <path d="M9 11.24V7.5C9 6.12 10.12 5 11.5 5S14 6.12 14 7.5v3.74c1.21-.81 2-2.18 2-3.74C16 5.01 13.99 3 11.5 3S7 5.01 7 7.5c0 1.56.79 2.93 2 3.74zm9.84 4.63l-4.54-2.26c-.17-.07-.35-.11-.54-.11H13v-6c0-.83-.67-1.5-1.5-1.5S10 6.67 10 7.5v10.74l-3.43-.72c-.08-.01-.15-.03-.24-.03-.31 0-.59.13-.79.33l-.79.8 4.94 4.94c.27.26.65.44 1.04.44h6.79c.75 0 1.33-.55 1.44-1.28l.75-5.27c.14-.92-.38-1.78-1.24-2.07z" />
-          </svg>
-          <!-- 计数 / 限时（小字挂在圆盘左侧/上方, 不挡画面; 多事件时带序号） -->
+          <!-- 计数 / 限时（有图标时挂图标左侧/上方; 无图标时相对零尺寸锚点仍落在右下角, 不挡画面; 多事件时带序号） -->
           <div v-if="mouseType === 'click'" class="absolute right-full top-1/2 -translate-y-1/2 mr-3 whitespace-nowrap text-[13px] text-amber-100 bg-black/50 rounded-full px-3 py-1 tabular-nums">
             <span v-if="mouseEvents.length > 1" class="text-white/60 mr-1">[{{ mouseEventIndex + 1 }}/{{ mouseEvents.length }}]</span>点击 <span class="font-bold text-white">{{ mouseClicks }}</span><span class="text-white/60"> / {{ mouseRequired }}</span>
           </div>
+          <div v-if="mouseType === 'hold'" class="absolute right-full top-1/2 -translate-y-1/2 mr-3 whitespace-nowrap text-[13px] text-amber-100 bg-black/50 rounded-full px-3 py-1">按住播放 松开失败</div>
           <div v-if="mouseTimerLeft > 0" class="absolute bottom-full mb-2 right-0 whitespace-nowrap text-xs tabular-nums bg-black/50 rounded-full px-2.5 py-1"
             :class="mouseTimerLeft <= 3 ? 'text-red-400 font-bold' : 'text-white/70'">⏱ {{ mouseTimerLeft }}s</div>
         </div>
       </div>
-      <!-- 完成 / 失败 闪现提示 -->
-      <div v-if="mouseSuccess" class="absolute inset-0 flex items-center justify-center pointer-events-none">
-        <div class="mouse-done-badge w-20 h-20 rounded-full bg-emerald-500/25 border-2 border-emerald-400/60 flex items-center justify-center text-emerald-300 text-4xl font-bold">✓</div>
-      </div>
-      <div v-if="mouseFailed" class="absolute inset-0 flex items-center justify-center pointer-events-none">
-        <div class="mouse-done-badge w-20 h-20 rounded-full bg-red-500/25 border-2 border-red-400/60 flex items-center justify-center text-red-300 text-4xl font-bold">✗</div>
-      </div>
+      <!-- 点击位置迸发特效（金色涟漪 + 光斑, 每次点击一组） -->
+      <span v-for="s in mouseSparks" :key="s.id" class="mouse-spark" :style="{ '--sx': s.x + 'px', '--sy': s.y + 'px' }"></span>
+    </div>
+
+    <!-- 完成 / 失败 闪现提示（在互动层之外: 互动层完成时已隐藏, 放里面会永远不显示） -->
+    <div v-if="mouseSuccess" class="absolute inset-0 z-40 flex items-center justify-center pointer-events-none">
+      <div class="mouse-done-badge w-20 h-20 rounded-full bg-emerald-500/25 border-2 border-emerald-400/60 flex items-center justify-center text-emerald-300 text-4xl font-bold">✓</div>
+    </div>
+    <div v-if="mouseFailed" class="absolute inset-0 z-40 flex items-center justify-center pointer-events-none">
+      <div class="mouse-done-badge w-20 h-20 rounded-full bg-red-500/25 border-2 border-red-400/60 flex items-center justify-center text-red-300 text-4xl font-bold">✗</div>
     </div>
 
     <!-- ═══ 属性面板已并入顶栏（与返回按钮同一行） ═══ -->
@@ -804,6 +802,11 @@ const mouseCfg = ref(null)            // 当前激活事件的配置
 const mouseSuccess = ref(false)       // 完成闪现 ✓
 const mouseFailed = ref(false)        // 超时闪现 ✗
 const mouseClicks = ref(0)            // 点击模式：已点次数
+const mouseSparks = ref([])           // 点击位置迸发特效 [{id, x, y}]（overlay 内坐标）
+const mouseShake = ref(false)         // 完成瞬间全屏轻微震动
+const mouseHolding = ref(false)       // hold 区间模式: 正在按住（按住=视频播放, 提前松开=失败）
+const mouseDiscRef = ref(null)        // 圆盘容器（点击时 WAAPI 弹跳, 不重挂载避免图标闪烁）
+let mouseSparkSeq = 0
 const holdProgress = ref(0)           // 按住模式：进度 0~1
 const mouseTimerLeft = ref(0)         // 限时剩余秒数（0=不限时）
 let mouseHoldInterval = null
@@ -825,7 +828,39 @@ const mouseEvents = computed(() => {
 const mouseEventDone = computed(() => mouseEventIndex.value >= mouseEvents.value.length)
 const mouseType = computed(() => mouseCfg.value?.event_type || '')
 const mouseRequired = computed(() => mouseCfg.value?.click_count || 3)
-const mouseHoldRequired = computed(() => mouseCfg.value?.hold_seconds || 2)
+// hold 区间模式: 视频区间 [触发秒, 触发秒+区间时长], 按住=播放, 提前松开=失败, 播放到区间结束=成功
+const mouseHoldStart = computed(() => mouseCfg.value?.trigger_second || 0)
+const mouseHoldEnd = computed(() => mouseHoldStart.value + (mouseCfg.value?.hold_seconds || 2))
+// 统一进度（hold=按住比例, click=已点比例）: 点击/按住共用同一个进度环
+const mouseProgress = computed(() => {
+  if (!mouseCfg.value) return 0
+  if (mouseType.value === 'hold') return Math.min(1, holdProgress.value)
+  return Math.min(1, mouseClicks.value / mouseRequired.value)
+})
+// 点击模式进度 ≥60% 时图标发热发光（提示快完成了; 仅配了自定义图标时）
+const mouseHot = computed(() => !!game.mouseHintIcon && mouseType.value === 'click' && mouseProgress.value >= 0.6 && mouseProgress.value < 1)
+
+// 点击位置迸发一圈金色涟漪 + 光斑（overlay 全屏铺满, 视口坐标换算成层内坐标）
+function spawnSparks(e) {
+  const rect = e.currentTarget?.getBoundingClientRect?.()
+  if (!rect) return
+  const id = ++mouseSparkSeq
+  mouseSparks.value.push({ id, x: e.clientX - rect.left, y: e.clientY - rect.top })
+  setTimeout(() => { mouseSparks.value = mouseSparks.value.filter((s) => s.id !== id) }, 650)
+}
+
+// 圆盘点击弹跳（WAAPI 每次重新触发; 不用 :key 重挂载, 避免提示图标闪烁）
+function popDisc() {
+  mouseDiscRef.value?.animate(
+    [{ transform: 'scale(1)' }, { transform: 'scale(1.22)', offset: 0.35 }, { transform: 'scale(1)' }],
+    { duration: 300, easing: 'cubic-bezier(0.34, 1.56, 0.64, 1)' }
+  )
+}
+
+// 移动端震动反馈（桌面端静默忽略）
+function mouseVibrate(pattern) {
+  try { navigator.vibrate?.(pattern) } catch (_) { /* 不支持则忽略 */ }
+}
 
 function clearMouseEventTimers() {
   if (mouseHoldInterval) { clearInterval(mouseHoldInterval); mouseHoldInterval = null }
@@ -840,6 +875,9 @@ function resetMouseEventState() {
   mouseSuccess.value = false
   mouseFailed.value = false
   mouseClicks.value = 0
+  mouseSparks.value = []
+  mouseShake.value = false
+  mouseHolding.value = false
   holdProgress.value = 0
   mouseTimerLeft.value = 0
 }
@@ -856,6 +894,7 @@ function checkMouseEvent() {
   mouseEventActive.value = true
   mouseClicks.value = 0
   holdProgress.value = 0
+  mouseHolding.value = false
   videoEl.value?.pause()
   if (next.timer > 0) {
     mouseTimerLeft.value = next.timer
@@ -865,32 +904,49 @@ function checkMouseEvent() {
       if (mouseTimerLeft.value <= 0) failMouseEvent()
     }, 250)
   }
+  // hold 区间模式: 监听视频时间, 按住播放到区间结束 = 成功（视频只在按住时被播放, 不按就一直暂停）
+  if (next.event_type === 'hold') {
+    mouseHoldInterval = setInterval(() => {
+      const cur = videoEl.value?.currentTime || 0
+      holdProgress.value = Math.min(1, (cur - mouseHoldStart.value) / Math.max(0.1, mouseHoldEnd.value - mouseHoldStart.value))
+      if (cur >= mouseHoldEnd.value - 0.05) completeMouseEvent()
+    }, 100)
+  }
 }
 
-// 提示层按下：点击模式计数 / 按住模式开始计时
-function onMousePtrDown() {
+// 提示层按下：点击模式计数（弹跳+落点特效+震动）/ 按住模式开始计时
+function onMousePtrDown(e) {
   if (!mouseEventActive.value || mouseEventDone.value) return
   const cfg = mouseCfg.value
   if (!cfg) return
   if (cfg.event_type === 'click') {
     mouseClicks.value++
+    // 图标动效反馈仅在配了自定义图标时启用（未配图标 = 只计数, 无弹跳/落点特效/震动）
+    if (game.mouseHintIcon) {
+      popDisc()
+      spawnSparks(e)
+      mouseVibrate(25)
+    }
     if (mouseClicks.value >= mouseRequired.value) completeMouseEvent()
     return
   }
-  // hold：一次性连续按住，计时中忽略重复按下
-  if (mouseHoldInterval) return
-  const startAt = performance.now()
-  mouseHoldInterval = setInterval(() => {
-    const held = (performance.now() - startAt) / 1000
-    holdProgress.value = Math.min(1, held / mouseHoldRequired.value)
-    if (holdProgress.value >= 1) completeMouseEvent()
-  }, 50)
+  // hold 区间模式: 按住 = 播放视频; 播放到区间结束由监控定时器判成功, 提前松开 = 失败
+  if (!mouseHolding.value) {
+    mouseHolding.value = true
+    if (game.mouseHintIcon) spawnSparks(e)
+    mouseVibrate(25)
+    videoEl.value?.play().catch(() => {})
+  }
 }
 
-// 提示层抬起/取消/移出：按住模式松开即重置（中途松开重新计）
+// 提示层抬起/取消/移出：hold 区间内提前松开 = 失败（暂停视频, 走失败流程）
 function onMousePtrUp() {
-  if (mouseHoldInterval) { clearInterval(mouseHoldInterval); mouseHoldInterval = null }
-  holdProgress.value = 0
+  if (!mouseEventActive.value || mouseEventDone.value) return
+  if (mouseType.value === 'hold' && mouseHolding.value) {
+    mouseHolding.value = false
+    videoEl.value?.pause()
+    failMouseEvent()
+  }
 }
 
 function completeMouseEvent() {
@@ -898,7 +954,11 @@ function completeMouseEvent() {
   mouseEventActive.value = false
   mouseEventIndex.value++  // 推进到下一个事件（全部完成后 mouseEventDone 为 true, 不再触发）
   holdProgress.value = 0
+  mouseHolding.value = false
   mouseSuccess.value = true
+  mouseVibrate([60, 40, 90])  // 完成瞬间移动端双脉冲震动
+  mouseShake.value = true     // 全屏轻微震动
+  setTimeout(() => { mouseShake.value = false }, 400)
   setTimeout(() => { mouseSuccess.value = false }, 800)
   videoEl.value?.play().catch(() => {})
 }
@@ -907,6 +967,8 @@ async function failMouseEvent() {
   clearMouseEventTimers()
   mouseEventActive.value = false
   mouseEventIndex.value++  // 本事件按失败处理, 推进到下一个
+  mouseHolding.value = false
+  videoEl.value?.pause()   // 失败瞬间停住画面（松开路径已暂停, 定时器超时路径由此兜底）
   mouseFailed.value = true
   const failId = mouseCfg.value?.fail_scene_id
   setTimeout(async () => {
@@ -1574,19 +1636,8 @@ onBeforeUnmount(() => {
 <style>
 /* ═══ 鼠标互动（QTE）提示动画 ═══ */
 .mouse-qte-overlay { touch-action: none; user-select: none; }
-/* 右下角大圆盘（仿参考图: 淡色圆盘 + 光标箭头 + 指引手） */
-.mouse-qte-disc {
-  background: radial-gradient(circle at 35% 30%, rgba(252, 250, 242, 0.95), rgba(190, 183, 162, 0.85) 78%);
-  box-shadow: 0 6px 30px rgba(0, 0, 0, 0.4), inset 0 0 18px rgba(255, 255, 255, 0.35);
-}
-.mouse-big-cursor { filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.35)); animation: mouse-press 1s ease-out infinite; transform-origin: top left; }
-@keyframes mouse-press {
-  0%, 100% { transform: scale(1); }
-  10% { transform: scale(0.85); }
-  22% { transform: scale(1); }
-}
-.mouse-hand { filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.5)); }
-/* 点击模式：圆盘内扩散大波纹 */
+/* 右下角自定义提示图标（未配图标时整块不渲染, 无默认箭头/指引手） */
+/* 点击模式：图标内扩散大波纹 */
 .mouse-big-ripple {
   position: absolute; inset: 12%; border-radius: 9999px;
   border: 2px solid rgba(251, 191, 36, 0.8);
@@ -1606,6 +1657,44 @@ onBeforeUnmount(() => {
 @keyframes mouse-done-pop {
   0% { transform: scale(0.3); opacity: 0; }
   100% { transform: scale(1); opacity: 1; }
+}
+/* 点击模式进度 ≥60%：图标发热发光 + 波纹加速变金（提示快完成了） */
+.mouse-qte-hot .mouse-qte-icon { filter: drop-shadow(0 0 18px rgba(251, 191, 36, 0.8)); }
+.mouse-qte-hot .mouse-big-ripple { border-color: rgba(252, 211, 77, 1); animation-duration: 0.55s; }
+.mouse-qte-hot .mouse-big-ripple-2 { animation-delay: 0.27s; }
+/* 每次点击：落点迸发一圈金色涟漪 + 一个光斑（--sx/--sy 由模板注入层内坐标） */
+.mouse-spark {
+  position: absolute; left: var(--sx, 50%); top: var(--sy, 50%);
+  width: 0; height: 0; z-index: 5; pointer-events: none;
+}
+.mouse-spark::before {
+  content: ''; position: absolute; left: 50%; top: 50%;
+  width: 90px; height: 90px; margin: -45px 0 0 -45px; border-radius: 9999px;
+  border: 3px solid rgba(251, 191, 36, 0.9);
+  animation: mouse-spark-ring 0.55s ease-out forwards;
+}
+.mouse-spark::after {
+  content: ''; position: absolute; left: 50%; top: 50%;
+  width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 9999px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95), rgba(251, 191, 36, 0.5) 55%, transparent 70%);
+  animation: mouse-spark-flash 0.4s ease-out forwards;
+}
+@keyframes mouse-spark-ring {
+  0% { transform: scale(0.15); opacity: 1; }
+  100% { transform: scale(1.2); opacity: 0; }
+}
+@keyframes mouse-spark-flash {
+  0% { transform: scale(0.4); opacity: 1; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+/* 完成瞬间：全屏轻微震动 */
+.mouse-shake { animation: mouse-shake 0.35s ease-out; }
+@keyframes mouse-shake {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-6px, 3px); }
+  40% { transform: translate(5px, -4px); }
+  60% { transform: translate(-4px, -3px); }
+  80% { transform: translate(3px, 4px); }
 }
 
 /* ═══ 属性变化飘字（选项结算反馈） ═══ */

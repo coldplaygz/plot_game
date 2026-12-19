@@ -100,6 +100,7 @@ async function initDatabase() {
         is_published TINYINT(1) DEFAULT 1,
         intro_tail_seconds INT DEFAULT 3 COMMENT '开场页封面视频播完后循环播放的尾段秒数，0=整段循环',
         menu_position VARCHAR(20) DEFAULT 'center' COMMENT '开场开始菜单显示位置',
+        mouse_hint_icon VARCHAR(500) DEFAULT NULL COMMENT '鼠标互动提示图标(自定义图片,空=默认光标箭头)',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
       ) ENGINE=InnoDB
@@ -665,6 +666,12 @@ async function initDatabase() {
         await conn.query("ALTER TABLE games ADD COLUMN theme_id INT DEFAULT NULL COMMENT '选项主题ID' AFTER menu_position");
         await conn.query('ALTER TABLE games ADD FOREIGN KEY (theme_id) REFERENCES choice_themes(id) ON DELETE SET NULL');
         console.log('[InitDB] 已为 games 表添加 theme_id 字段');
+      }
+      // games 表添加 mouse_hint_icon 字段（鼠标互动提示图标, 每游戏可配, 空=默认光标箭头）
+      const [gMhiCols] = await conn.query("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME='games' AND COLUMN_NAME='mouse_hint_icon'", [dbName]);
+      if (gMhiCols.length === 0) {
+        await conn.query("ALTER TABLE games ADD COLUMN mouse_hint_icon VARCHAR(500) DEFAULT NULL COMMENT '鼠标互动提示图标(自定义图片,空=默认光标箭头)' AFTER menu_position");
+        console.log('[InitDB] 已为 games 表添加 mouse_hint_icon 字段');
       }
       // props 表添加 scene_id（幻想场景道具绑定到具体场景）
       const [pCols] = await conn.query("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME='props' AND COLUMN_NAME='scene_id'", [dbName]);

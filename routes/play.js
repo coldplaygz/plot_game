@@ -88,6 +88,13 @@ router.get('/start', async (req, res) => {
 
     const lang = req.query.lang || '';
     const scene = rows[0];
+    // 鼠标互动提示图标（每游戏可配, 空=播放器默认光标箭头）
+    if (scene.game_id) {
+      const [gIcon] = await pool.query('SELECT mouse_hint_icon FROM games WHERE id = ?', [scene.game_id]);
+      scene.mouse_hint_icon = gIcon.length ? gIcon[0].mouse_hint_icon : null;
+    } else {
+      scene.mouse_hint_icon = null;
+    }
     scene.choices = await getSceneChoices(scene.id, {}, lang, req.user.id);
     scene.dialogues = await getSceneDialogues(scene.id, lang);
 
@@ -185,6 +192,13 @@ async function loadSceneData(sceneId, userId, lang = '', affections = {}) {
   if (rows.length === 0) return null;
 
   const scene = rows[0];
+  // 鼠标互动提示图标（每游戏可配, 空=播放器默认光标箭头）
+  if (scene.game_id) {
+    const [gIcon] = await pool.query('SELECT mouse_hint_icon FROM games WHERE id = ?', [scene.game_id]);
+    scene.mouse_hint_icon = gIcon.length ? gIcon[0].mouse_hint_icon : null;
+  } else {
+    scene.mouse_hint_icon = null;
+  }
   scene.choices = await getSceneChoices(sceneId, currentAffections, lang, userId);
   scene.dialogues = await getSceneDialogues(sceneId, lang);
 

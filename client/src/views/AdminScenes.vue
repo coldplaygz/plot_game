@@ -141,11 +141,11 @@
           </div>
           <select v-model="ev.event_type" class="w-full px-3 py-[7px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[12px] outline-none focus:border-brand-purple mb-1.5">
             <option value="click">点击鼠标 N 次</option>
-            <option value="hold">按住鼠标 N 秒</option>
+            <option value="hold">按住播放（区间内松开=失败）</option>
           </select>
           <div class="flex gap-2 mb-1.5">
             <div class="flex-1">
-              <label class="block text-[10px] text-text-dimmer mb-0.5">触发秒</label>
+              <label class="block text-[10px] text-text-dimmer mb-0.5">区间开始(秒)</label>
               <input v-model.number="ev.trigger_second" type="number" min="0" step="0.5" placeholder="0=开头" class="w-full px-2 py-[6px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[12px] outline-none focus:border-brand-purple" />
             </div>
             <div v-if="ev.event_type === 'click'" class="flex-1">
@@ -153,7 +153,7 @@
               <input v-model.number="ev.click_count" type="number" min="1" class="w-full px-2 py-[6px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[12px] outline-none focus:border-brand-purple" />
             </div>
             <div v-if="ev.event_type === 'hold'" class="flex-1">
-              <label class="block text-[10px] text-text-dimmer mb-0.5">按住秒</label>
+              <label class="block text-[10px] text-text-dimmer mb-0.5">区间时长(秒)</label>
               <input v-model.number="ev.hold_seconds" type="number" min="0.5" step="0.5" class="w-full px-2 py-[6px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[12px] outline-none focus:border-brand-purple" />
             </div>
             <div class="flex-1">
@@ -162,8 +162,8 @@
             </div>
           </div>
           <select v-model="ev.fail_scene_id" class="w-full px-3 py-[7px] bg-surface-darkest border border-border-dim rounded-lg text-white text-[12px] outline-none focus:border-brand-purple">
-            <option :value="null">超时后自动继续（不跳转）</option>
-            <option v-for="s in sceneFailOptions" :key="s.id" :value="s.id">超时跳转: #{{ s.id }} {{ s.title }}</option>
+            <option :value="null">失败后自动继续（不跳转; hold 建议配限时, 否则不按时一直暂停）</option>
+            <option v-for="s in sceneFailOptions" :key="s.id" :value="s.id">失败跳转: #{{ s.id }} {{ s.title }}</option>
           </select>
         </div>
       </div>
